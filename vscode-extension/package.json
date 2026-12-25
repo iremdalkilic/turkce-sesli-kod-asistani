@@ -1,0 +1,79 @@
+{
+  "name": "turkce-sesli-kod-asistani",
+  "displayName": "Türkçe Sesli Kod Yazım ve IDE Kontrol Asistanı",
+  "description": "Bas-Konuş (F8) + Groq Whisper Large v3 Turbo + AST Doğrulama destekli Türkçe sesli kodlama ve VS Code kontrol eklentisi.",
+  "version": "1.0.0",
+  "publisher": "cukurova-kozan-myo",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:sesliKod.sidebarView"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sesliKodContainer",
+          "title": "Sesli Kod Asistanı",
+          "icon": "media/mic-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "sesliKodContainer": [
+        {
+          "type": "webview",
+          "id": "sesliKod.sidebarView",
+          "name": "Sesli Kod Kontrol"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "sesliKod.toggleRecording",
+        "title": "Sesli Kod: Bas-Konuş Kaydı Başlat / Bitir (F8)"
+      },
+      {
+        "command": "sesliKod.connect",
+        "title": "Sesli Kod: Sunucuya Bağlan / Başlat"
+      },
+      {
+        "command": "sesliKod.sendTextCommand",
+        "title": "Sesli Kod: Türkçe Metin Komutu Gönder"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "sesliKod.toggleRecording",
+        "key": "f8"
+      }
+    ],
+    "configuration": {
+      "title": "Türkçe Sesli Kod Asistanı",
+      "properties": {
+        "sesliKod.serverUrl": {
+          "type": "string",
+          "default": "ws://127.0.0.1:8765",
+          "description": "Yerel Python WebSocket sunucu adresi"
+        },
+        "sesliKod.projectPath": {
+          "type": "string",
+          "default": "c:\\Users\\TUADALNA\\Desktop\\tubitak mahir hoca",
+          "description": "Python backend (.venv ve backend/) klasör yolu"
+        },
+        "sesliKod.autoStartServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "VS Code açıldığında Python sunucusunu arka planda otomatik başlat"
+        }
+      }
+    }
+  }
+}

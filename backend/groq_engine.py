@@ -35,6 +35,7 @@ ASLA markdown, açıklama veya JSON dışı metin yazma.
   }
 }
 Desteklenen aksiyonlar:
+- "create_file" + "filename": "<dosya_adi.uzanti>" + "language": "<python|javascript|html|css|cpp|java>" (Kullanıcı SADECE yeni boş dosya oluşturmak isterse, örn: "python.py oluştur", "deneme adında js dosyası aç" — içinde ne yazacağını söylemediyse ASLA Hello World veya örnek kod yazma, sadece bu aksiyonu döndür!)
 - "run" (programı çalıştır, kodu çalıştır, bunu çalıştır)
 - "delete_line" + "count": int (son satırı sil, 3 satır sil)
 - "clear_file" (dosyayı temizle, tümünü sil, baştan başla)

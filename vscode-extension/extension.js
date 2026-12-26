@@ -323,7 +323,9 @@ async function executeEditorAction(actionObj) {
   const editor = vscode.window.activeTextEditor;
   const action = actionObj.action;
 
-  if (action === "clear_file" && editor) {
+  if (action === "create_file" && actionObj.filename) {
+    await createAndOpenFileSession(actionObj.filename, actionObj.language || getActiveLanguage());
+  } else if (action === "clear_file" && editor) {
     const doc = editor.document;
     const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
     await editor.edit((eb) => eb.delete(fullRange));

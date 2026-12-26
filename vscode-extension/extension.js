@@ -23,12 +23,43 @@ let sidebarView = null;
 
 /**
  * Her dosya için ayrı sohbet/oturum geçmişi:
- * key: tam dosya yolu -> { name, filePath, language, messages: [...] }
- * @type {Map<string, {name: string, filePath: string, language: string, messages: Array<{text: string, summary: string, type: string, ms: number, valid: boolean, time: string}>}>}
+ * key: tam dosya yolu -> { name, filePath, language, updatedAt, messages: [...] }
+ * @type {Map<string, {name: string, filePath: string, language: string, updatedAt: string, messages: Array<{text: string, summary: string, type: string, ms: number, valid: boolean, time: string}>}>}
  */
 const sessions = new Map();
 /** @type {string | null} */
 let activeSessionKey = null;
+/** @type {vscode.ExtensionContext | null} */
+let extContext = null;
+
+function saveSessionsState() {
+  if (!extContext) return;
+  const serialized = Array.from(sessions.values()).slice(0, 20);
+  extContext.globalState.update("sesliKod.sessions", serialized);
+  extContext.globalState.update("sesliKod.activeSessionKey", activeSessionKey);
+}
+
+function loadSessionsState() {
+  if (!extContext) return;
+  const saved = extContext.globalState.get("sesliKod.sessions", []);
+  if (Array.isArray(saved)) {
+    for (const s of saved) {
+      if (s && s.filePath && fs.existsSync(s.filePath)) {
+        sessions.set(s.filePath, {
+          name: s.name || path.basename(s.filePath),
+          filePath: s.filePath,
+          language: s.language || "python",
+          updatedAt: s.updatedAt || "",
+          messages: Array.isArray(s.messages) ? s.messages : [],
+        });
+      }
+    }
+  }
+  const savedActive = extContext.globalState.get("sesliKod.activeSessionKey", null);
+  if (savedActive && sessions.has(savedActive)) {
+    activeSessionKey = savedActive;
+  }
+}
 
 const LANG_EXTENSIONS = {
   python: ".py",
@@ -122,13 +153,25 @@ function ensureSessionForEditor(editor) {
   const filePath = editor.document.fileName;
   const name = path.basename(filePath);
   const lang = langFromIdOrFile(editor.document.languageId, filePath);
+  const now = new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
   if (!sessions.has(filePath)) {
-    sessions.set(filePath, { name, filePath, language: lang, messages: [] });
+    sessions.set(filePath, { name, filePath, language: lang, updatedAt: now, messages: [] });
   } else {
     const s = sessions.get(filePath);
     if (s) s.language = lang;
   }
   activeSessionKey = filePath;
+  saveSessionsState();
+}
+
+function removeSession(filePath) {
+  sessions.delete(filePath);
+  if (activeSessionKey === filePath) {
+    const first = sessions.keys().next();
+    activeSessionKey = first.done ? null : first.value;
+  }
+  saveSessionsState();
+  updateStatusBar();
 }
 
 async function createAndOpenFileSession(rawName, lang) {
@@ -194,12 +237,15 @@ function ensureBackendRunning() {
 function syncSidebar() {
   if (!sidebarView) return;
   const activeSess = activeSessionKey ? sessions.get(activeSessionKey) : null;
-  const sessionList = Array.from(sessions.values()).map((s) => ({
-    name: s.name,
-    filePath: s.filePath,
-    language: s.language,
-    count: s.messages.length,
-  }));
+  const sessionList = Array.from(sessions.values())
+    .reverse()
+    .map((s) => ({
+      name: s.name,
+      filePath: s.filePath,
+      language: s.language,
+      updatedAt: s.updatedAt || "",
+      count: s.messages.length,
+    }));
 
   sidebarView.webview.postMessage({
     type: "state",
@@ -360,6 +406,7 @@ async function handleResult(payload) {
   const sess = activeSessionKey ? sessions.get(activeSessionKey) : null;
   if (sess) {
     const now = new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+    sess.updatedAt = now;
     sess.messages.push({
       text: payload.raw_text,
       summary,
@@ -369,6 +416,10 @@ async function handleResult(payload) {
       time: now,
     });
     if (sess.messages.length > 30) sess.messages.shift();
+    // Aktif oturumu listenin en üstüne taşı
+    sessions.delete(sess.filePath);
+    sessions.set(sess.filePath, sess);
+    saveSessionsState();
   }
   syncSidebar();
 }
@@ -480,67 +531,107 @@ function getSidebarHtml() {
     height: 100vh;
   }
 
-  /* ÜST BAR: Oturumlar + Yeni Dosya */
+  /* ÜST BAR: + Yeni Sohbet + Dikey Sohbet Listesi (Antigravity Tarzı) */
   .topbar {
-    padding: 10px 10px 8px;
+    padding: 8px 8px 6px;
     border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,0.22));
     background: var(--vscode-sideBar-background);
   }
-  .topbar-row {
+  .new-chat-btn {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--vscode-widget-border, rgba(128,128,128,0.3));
+    background: var(--vscode-editor-background);
+    color: var(--vscode-foreground);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .new-chat-btn:hover {
+    background: var(--vscode-list-hoverBackground);
+    border-color: rgba(59, 130, 246, 0.55);
+  }
+  .sessions-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 4px 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    opacity: 0.65;
+    cursor: pointer;
+    user-select: none;
+  }
+  .sessions-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 155px;
+    overflow-y: auto;
+    padding-bottom: 2px;
+  }
+  .sessions-list.collapsed { display: none; }
+  .session-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-  }
-  .title {
-    font-weight: 700;
-    font-size: 12.5px;
-    letter-spacing: 0.2px;
-  }
-  .new-btn {
-    padding: 4px 9px;
-    border-radius: 999px;
-    border: 1px solid var(--vscode-button-background);
-    background: transparent;
-    color: var(--vscode-foreground);
-    font-size: 11px;
-    font-weight: 600;
+    padding: 6px 8px;
+    border-radius: 7px;
     cursor: pointer;
-    transition: background 0.15s;
-  }
-  .new-btn:hover {
-    background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
-  }
-
-  /* Oturum Sekmeleri (Her dosya ayrı sohbet) */
-  .sessions {
-    display: flex;
-    gap: 5px;
-    overflow-x: auto;
-    padding-top: 8px;
-    scrollbar-width: none;
-  }
-  .sessions::-webkit-scrollbar { display: none; }
-  .session-pill {
-    flex-shrink: 0;
-    padding: 4px 9px;
-    border-radius: 999px;
-    font-size: 11px;
-    cursor: pointer;
-    background: var(--vscode-editor-background);
-    border: 1px solid var(--vscode-widget-border, rgba(128,128,128,0.28));
+    font-size: 12px;
     color: var(--vscode-foreground);
-    opacity: 0.78;
-    transition: all 0.15s;
+    opacity: 0.8;
+    border: 1px solid transparent;
+    transition: background 0.12s, opacity 0.12s;
   }
-  .session-pill:hover { opacity: 1; }
-  .session-pill.active {
+  .session-row:hover {
+    background: var(--vscode-list-hoverBackground);
     opacity: 1;
-    border-color: #3b82f6;
-    background: rgba(59, 130, 246, 0.16);
+  }
+  .session-row.active {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.14);
     font-weight: 600;
   }
+  .session-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .session-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .session-time {
+    font-size: 10.5px;
+    opacity: 0.58;
+  }
+  .session-del {
+    display: none;
+    background: none;
+    border: none;
+    color: var(--vscode-foreground);
+    opacity: 0.6;
+    cursor: pointer;
+    padding: 0 2px;
+    font-size: 12px;
+    line-height: 1;
+  }
+  .session-row:hover .session-del { display: inline; }
+  .session-del:hover { opacity: 1; color: #f87171; }
 
   /* Yeni Dosya Formu */
   .new-form {
@@ -760,10 +851,7 @@ function getSidebarHtml() {
 <body>
   <div class="app">
     <div class="topbar">
-      <div class="topbar-row">
-        <span class="title">Sesli Kod Asistanı</span>
-        <button class="new-btn" id="openNewBtn">+ Yeni Dosya</button>
-      </div>
+      <button class="new-chat-btn" id="openNewBtn">＋ Yeni Sohbet / Dosya</button>
 
       <div class="new-form" id="newForm">
         <input id="fileNameInput" type="text" placeholder="Dosya adı (örn: hesap_makinesi)" />
@@ -781,7 +869,11 @@ function getSidebarHtml() {
         </div>
       </div>
 
-      <div class="sessions" id="sessionTabs"></div>
+      <div class="sessions-header" id="sessionsHeader">
+        <span>Sohbetler</span>
+        <span id="sessionsChevron">▾</span>
+      </div>
+      <div class="sessions-list" id="sessionTabs"></div>
     </div>
 
     <div class="quickbar">
@@ -868,6 +960,13 @@ function getSidebarHtml() {
       }
     });
 
+    const sessionsHeader = document.getElementById("sessionsHeader");
+    const sessionsChevron = document.getElementById("sessionsChevron");
+    sessionsHeader.addEventListener("click", () => {
+      sessionTabs.classList.toggle("collapsed");
+      sessionsChevron.textContent = sessionTabs.classList.contains("collapsed") ? "▸" : "▾";
+    });
+
     function esc(s) {
       return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
@@ -878,17 +977,33 @@ function getSidebarHtml() {
 
       langBadge.textContent = (msg.language || "python").toUpperCase();
 
-      // Oturum sekmeleri
-      sessionTabs.innerHTML = (msg.sessions || []).map((s) =>
-        '<button class="session-pill' + (s.filePath === msg.activeFile ? ' active' : '') + '" data-path="' + esc(s.filePath) + '">' +
-          esc(s.name) +
-        '</button>'
-      ).join("");
-      sessionTabs.querySelectorAll(".session-pill").forEach((el) => {
-        el.addEventListener("click", () => {
-          vscode.postMessage({ type: "switchSession", filePath: el.getAttribute("data-path") });
+      // Dikey Sohbetler Listesi (Antigravity tarzı)
+      const list = msg.sessions || [];
+      if (list.length === 0) {
+        sessionTabs.innerHTML = '<div style="font-size:11px;opacity:0.5;padding:4px 6px;">Henüz sohbet yok.</div>';
+      } else {
+        sessionTabs.innerHTML = list.map((s) =>
+          '<div class="session-row' + (s.filePath === msg.activeFile ? ' active' : '') + '" data-path="' + esc(s.filePath) + '">' +
+            '<span class="session-name" title="' + esc(s.name) + '">' + esc(s.name) + '</span>' +
+            '<span class="session-right">' +
+              '<span class="session-time">' + esc(s.updatedAt || s.language.toUpperCase()) + '</span>' +
+              '<button class="session-del" data-del="' + esc(s.filePath) + '" title="Listeden kaldır">×</button>' +
+            '</span>' +
+          '</div>'
+        ).join("");
+
+        sessionTabs.querySelectorAll(".session-row").forEach((el) => {
+          el.addEventListener("click", () => {
+            vscode.postMessage({ type: "switchSession", filePath: el.getAttribute("data-path") });
+          });
         });
-      });
+        sessionTabs.querySelectorAll(".session-del").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            vscode.postMessage({ type: "removeSession", filePath: btn.getAttribute("data-del") });
+          });
+        });
+      }
 
       // Mikrofon ve durum
       micFab.className = "mic-fab";
@@ -943,6 +1058,8 @@ function getSidebarHtml() {
  * @param {vscode.ExtensionContext} context
  */
 function activate(context) {
+  extContext = context;
+  loadSessionsState();
   outputChannel = vscode.window.createOutputChannel("Türkçe Sesli Kod Asistanı");
   statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusBar.show();
@@ -970,6 +1087,8 @@ function activate(context) {
           await createAndOpenFileSession(msg.name, msg.language || "python");
         } else if (msg.type === "switchSession" && msg.filePath) {
           await switchToSession(msg.filePath);
+        } else if (msg.type === "removeSession" && msg.filePath) {
+          removeSession(msg.filePath);
         } else if (msg.type === "quickAction") {
           await executeEditorAction({ action: msg.action });
         } else if (msg.type === "textCommand" && msg.text) {
